@@ -11,6 +11,9 @@ import { bot, isTransientTelegramError } from './connection/token.js'
 import { logger } from './utils/logger.js'
 
 const dailyMessage = new DailyMessage()
+let shuttingDown = false
+
+const sleep = ms => new Promise(resolve => setTimeout(resolve, ms))
 
 // Подключение обработчика ошибок
 errorHandler(bot)
@@ -25,12 +28,37 @@ bot.use(
 	detoxComposer()
 )
 
-// Запуск бота
+// Запуск бота. Если Telegram/прокси недоступны в момент старта — не падаем,
+// а повторяем с растущей паузой (5с, 10с ... до 60с). Нетранзиентные ошибки
+// (неверный токен 401, второй экземпляр бота 409) по-прежнему роняют процесс.
+async function launchWithRetry() {
+	for (let attempt = 1; !shuttingDown; attempt++) {
+		try {
+			// bot.launch завершается только после остановки бота
+			await bot.launch({ dropPendingUpdates: true }, () =>
+				logger.info(`Подключено к Telegram как @${bot.botInfo?.username}`)
+			)
+			return
+		} catch (error) {
+			if (shuttingDown) return
+			if (!isTransientTelegramError(error)) throw error
+			const wait = Math.min(5_000 * attempt, 60_000)
+			logger.warn('Telegram недоступен при старте, повтор', {
+				attempt,
+				wait,
+				message: error.message,
+				code: error.code,
+			})
+			await sleep(wait)
+		}
+	}
+}
+
 async function main() {
 	try {
 		await dailyMessage.start()
 		logger.info('Dropping pending Telegram updates after restart.')
-		await bot.launch({ dropPendingUpdates: true })
+		await launchWithRetry()
 	} catch (error) {
 		logger.error('Ошибка запуска:', error)
 		await prisma.$disconnect()
@@ -40,11 +68,18 @@ async function main() {
 
 // Graceful shutdown для SIGINT и SIGTERM
 const gracefulShutdown = async signal => {
+	if (shuttingDown) return
+	shuttingDown = true
 	logger.info(`Получен сигнал ${signal}. Остановка бота...`)
 	try {
 		dailyMessage.stop()
-		await bot.stop(signal) // Останавливаем Telegraf
-		logger.info('Telegraf остановлен.')
+		try {
+			await bot.stop(signal) // Останавливаем Telegraf
+			logger.info('Telegraf остановлен.')
+		} catch (error) {
+			// например «Bot is not running!», если выключаем во время ожидания повтора
+			logger.warn('bot.stop:', { message: error.message })
+		}
 		await prisma.$disconnect() // Закрываем соединение с Prisma
 		logger.info('Prisma отключён.')
 		process.exit(0)
