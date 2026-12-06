@@ -36,7 +36,13 @@ export const rateLimiter = () => {
         // Проверяем блокировку
         if (userData.blockedUntil > now) {
             const remainingTime = Math.ceil((userData.blockedUntil - now) / 1000 / 60)
-            await ctx.reply(`Вы заблокированы на ${remainingTime} минут за превышение лимита запросов.`)
+            try {
+                await ctx.reply(`Вы заблокированы на ${remainingTime} минут за превышение лимита запросов.`)
+            } catch (error) {
+                logger.error('Failed to send rate limit reply:', {
+                    message: error.message,
+                })
+            }
             return
         }
 
@@ -63,7 +69,13 @@ export const rateLimiter = () => {
                 blockedUntil: new Date(userData.blockedUntil)
             })
             
-            await ctx.reply(`Вы превысили лимит запросов. Блокировка на ${RATE_LIMIT.blockDuration / 1000 / 60} минут.`)
+            try {
+                await ctx.reply(`Вы превысили лимит запросов. Блокировка на ${RATE_LIMIT.blockDuration / 1000 / 60} минут.`)
+            } catch (error) {
+                logger.error('Failed to send rate limit reply:', {
+                    message: error.message,
+                })
+            }
             return
         }
 

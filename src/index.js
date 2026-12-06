@@ -7,7 +7,7 @@ import { statsComposer } from './middleware/hears/stats.js'
 import { detoxComposer } from './middleware/command/detox.js'
 import { rateLimiter } from './middleware/rateLimiter.js'
 import { prisma } from './connection/prisma.js'
-import { bot } from './connection/token.js'
+import { bot, isTransientTelegramError } from './connection/token.js'
 import { logger } from './utils/logger.js'
 
 const dailyMessage = new DailyMessage()
@@ -29,7 +29,8 @@ bot.use(
 async function main() {
 	try {
 		await dailyMessage.start()
-		await bot.launch()
+		logger.info('Dropping pending Telegram updates after restart.')
+		await bot.launch({ dropPendingUpdates: true })
 	} catch (error) {
 		logger.error('Ошибка запуска:', error)
 		await prisma.$disconnect()
@@ -55,5 +56,24 @@ const gracefulShutdown = async signal => {
 
 process.on('SIGINT', () => gracefulShutdown('SIGINT'))
 process.on('SIGTERM', () => gracefulShutdown('SIGTERM'))
+
+process.on('unhandledRejection', reason => {
+	const err = reason instanceof Error ? reason : new Error(String(reason))
+	logger.error('Unhandled rejection:', {
+		message: err.message,
+		stack: err.stack,
+	})
+})
+
+process.on('uncaughtException', err => {
+	logger.error('Uncaught exception:', {
+		message: err?.message,
+		stack: err?.stack,
+		code: err?.code,
+	})
+	if (!isTransientTelegramError(err)) {
+		gracefulShutdown('uncaughtException')
+	}
+})
 
 main()

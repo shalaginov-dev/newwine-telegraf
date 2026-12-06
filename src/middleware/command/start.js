@@ -19,7 +19,13 @@ composer.start(async ctx => {
 		await ctx.deleteMessage()
 	} catch (error) {
 		logger.error('Ошибка:', error)
-		await ctx.reply('Произошла ошибка.')
+		try {
+			await ctx.reply('Произошла ошибка.')
+		} catch (replyError) {
+			logger.error('Failed to send start error reply:', {
+				message: replyError.message,
+			})
+		}
 	}
 })
 

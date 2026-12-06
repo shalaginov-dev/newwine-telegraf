@@ -5,7 +5,8 @@ import { monitoring } from '../utils/monitoring.js'
 import { config } from '../config.js'
 import cron from 'node-cron'
 
-const DELAY_MS = 100 // Задержка 100 мс
+const DELAY_MS = 400
+const PROXY_BACKOFF_MS = 5000
 
 export class DailyMessage {
 	constructor() {
@@ -22,7 +23,16 @@ export class DailyMessage {
 			logger.info('Daily message task already running.')
 			return
 		}
-		const cronTask = cron.schedule(config.CRON_SCHEDULE, async () => {
+		const startedAt = Date.now()
+		const cronTask = cron.schedule(
+			config.CRON_SCHEDULE,
+			async () => {
+			if (Date.now() - startedAt < 70_000) {
+				logger.info(
+					'Skipping daily message tick right after restart; waiting for the next schedule.'
+				)
+				return
+			}
 			try {
 				const users = await prisma.user.findMany({
 					select: { userId: true },
@@ -82,16 +92,16 @@ export class DailyMessage {
 							logger.error(`Error sending message to ${userId}:`, {
 								message: error.message,
 								code: error.code,
-								stack: error.stack,
 							})
 							if (error.code === 403) {
 								await prisma.user.delete({ where: { userId } })
 								logger.info(`Removed blocked user ${userId}`)
 							} else if (error.code === 429) {
+								const wait = Number(error.parameters?.retry_after) * 1000 || 2000
 								logger.warn(
-									`Rate limit exceeded for ${userId}, retrying after delay.`
+									`Rate limit exceeded for ${userId}, retrying after ${wait}ms.`
 								)
-								await this.delay(1000)
+								await this.delay(wait)
 								try {
 									await bot.telegram.sendPhoto(userId.toString(), {
 										source: image.url,
@@ -102,9 +112,10 @@ export class DailyMessage {
 									monitoring.updateMessageStats(false, retryError)
 									logger.error(`Retry failed for ${userId}:`, {
 										message: retryError.message,
-										stack: retryError.stack,
 									})
 								}
+							} else {
+								await this.delay(PROXY_BACKOFF_MS)
 							}
 						}
 						await this.delay(DELAY_MS)
@@ -122,9 +133,17 @@ export class DailyMessage {
 				})
 			}
 			this.num++
-		})
+			},
+			{
+				scheduled: true,
+				recoverMissedExecutions: false,
+				timezone: 'Europe/Moscow',
+			}
+		)
 		this.url_taskMap['job'] = cronTask
-		logger.info('Daily message task created.')
+		logger.info(
+			'Daily message task created. Pending Telegram updates will be dropped; cron waits for the next schedule.'
+		)
 	}
 
 	stop() {

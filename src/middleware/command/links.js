@@ -3,7 +3,7 @@ import { Composer, Markup } from 'telegraf'
 export const composer = new Composer()
 
 composer.command('links', async ctx => {
-	ctx.reply('🍷      мы в других соцсетях     👇🏼', {
+	await ctx.reply('🍷      мы в других соцсетях     👇🏼', {
 		reply_markup: Markup.inlineKeyboard([
 			[
 				Markup.button.url(
@@ -15,7 +15,7 @@ composer.command('links', async ctx => {
 			[Markup.button.url('Pinterest', 'https://pin.it/2FqNG24KD')],
 		]).reply_markup,
 	})
-	ctx.reply('🍷    также мы рекомендуем   👇🏼', {
+	await ctx.reply('🍷    также мы рекомендуем   👇🏼', {
 		reply_markup: Markup.inlineKeyboard([
 			[
 				Markup.button.url(
